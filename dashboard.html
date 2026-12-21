@@ -140,6 +140,25 @@
     #qr { display: inline-block; }
     #qr img, #qr canvas { width: min(60vh, 78vw) !important; height: auto !important; }
     .qrurl { font-size: .75rem; color: var(--faint); word-break: break-all; margin-top: 10px; }
+
+    /* ---- 마감 전 확인: 대기로 남은 질문 중 수업에서 다룬 것을 골라 완료 처리 ---- */
+    .finish { background: var(--card); border-radius: 16px; width: min(560px, 100%); max-height: 88vh; display: flex; flex-direction: column; overflow: hidden; }
+    .finish header { padding: 16px 16px 10px; border-bottom: 1px solid var(--line); }
+    .finish h2 { margin: 0 0 4px; font-size: 1.1rem; }
+    .finish header p { margin: 0; color: var(--muted); font-size: .86rem; }
+    .finish .all { margin-top: 8px; padding: 4px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--card); font-size: .8rem; font-weight: 700; color: var(--muted); }
+    .finish-list { overflow-y: auto; padding: 8px 12px; }
+    .pick { display: flex; gap: 10px; align-items: flex-start; padding: 8px 6px; border-radius: 10px; cursor: pointer; }
+    .pick + .pick { border-top: 1px solid var(--line); }
+    .pick.on { background: var(--ok-bg); }
+    .pick.on .check { background: var(--ok); border-color: var(--ok); color: #fff; }
+    .pick div { flex: 1; min-width: 0; }
+    .pick strong { font-size: .92rem; }
+    .pick p { margin: 2px 0 0; font-size: .9rem; color: var(--muted); word-break: keep-all; overflow-wrap: anywhere; }
+    .finish footer { display: flex; gap: 8px; padding: 12px 16px calc(12px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); }
+    .finish footer button { border: 0; border-radius: 10px; padding: 11px 14px; font-weight: 700; }
+    .finish footer .cancel { background: #eef0f3; }
+    .finish footer .go { flex: 1; background: var(--ink); color: #fff; }
   </style>
   <!-- 내 컴퓨터에서 열면(localhost/파일) 가짜 서버로 동작하는 데모 모드 -->
   <script>if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname) || location.protocol === 'file:') document.write('<script src="demo-mock.js?v=' + Date.now() + '"><\/script>');</script>
@@ -189,6 +208,21 @@
       <p>휴대폰으로 찍고 학번·이름 확인 후 질문을 남겨 주세요</p>
       <div id="qr"></div>
       <div class="qrurl" id="qr-url"></div>
+    </div>
+  </div>
+
+  <div class="overlay" id="finish" hidden>
+    <div class="finish" role="dialog" aria-labelledby="finish-title">
+      <header>
+        <h2 id="finish-title">마감 전 확인</h2>
+        <p id="finish-desc"></p>
+        <button class="all" id="finish-all">모두 선택</button>
+      </header>
+      <div class="finish-list" id="finish-list"></div>
+      <footer>
+        <button class="cancel" id="finish-cancel">취소</button>
+        <button class="go" id="finish-go"></button>
+      </footer>
     </div>
   </div>
 
@@ -600,8 +634,27 @@
       render();
     });
 
-    $('open-btn').addEventListener('click', async () => {
+    // 접수 상태를 바꾸는 요청 (마감 전 확인에서 고른 질문이 있으면 완료 처리와 마감을 한 번에)
+    async function sendIntake(fn, ...args) {
+      render();
+      pending++;
+      version++;
+      try {
+        await call(fn, KEY, ...args);
+      } catch (e) {
+        showError('변경 실패: ' + errText(e));
+      } finally {
+        pending--;
+        inflight = false;
+        refresh();
+      }
+    }
+
+    $('open-btn').addEventListener('click', () => {
       const next = !data.open;
+      // 대기 질문이 남아 있으면 마감 전에 수업에서 다룬 질문을 고르게 한다 (이 창이 실수 방지 확인도 겸한다)
+      const waiting = unitsOf(data.questions.filter(q => q.status === STATUS.WAITING));
+      if (!next && waiting.length) return openFinish(waiting);
       // 실수로 마감하지 않도록 3초 안에 한 번 더 눌러야 마감 (브라우저 확인창은 환경에 따라 차단됨)
       if (!next && Date.now() >= closeArmedUntil) {
         closeArmedUntil = Date.now() + 3000;
@@ -611,18 +664,65 @@
       }
       closeArmedUntil = 0;
       data.open = next;
-      render();
-      pending++;
-      version++;
-      try {
-        await call('setOpen', KEY, next);
-      } catch (e) {
-        showError('변경 실패: ' + errText(e));
-      } finally {
-        pending--;
-        inflight = false;
-        refresh();
-      }
+      sendIntake('setOpen', next);
+    });
+
+    // ---- 마감 전 확인 ----
+    // 수업 막바지에 버튼을 누르지 않고 다룬 질문이 선정 횟수에서 빠지지 않게, 대기 질문 중 다룬 것을 골라 완료 처리한다.
+    // 기본은 아무것도 고르지 않은 상태: 다루지 않은 질문이 횟수에 잘못 들어가지 않게.
+    let finishUnits = [];
+    const finishPicked = new Set(); // 고른 칸의 key (질문 ID 또는 묶음 번호)
+
+    function openFinish(units) {
+      finishUnits = units.sort((a, b) => a.ts - b.ts);
+      finishPicked.clear();
+      renderFinish();
+      $('finish').hidden = false;
+    }
+
+    function renderFinish() {
+      const n = finishUnits.length;
+      const qn = finishUnits.reduce((s, u) => s + u.members.length, 0); // 묶음은 학생 수만큼 센다 (아래 버튼의 개수와 같은 기준)
+      $('finish-desc').textContent = '대기 중인 질문 ' + qn + '개가 남아 있습니다. 수업에서 다룬 질문을 골라 주세요. ' +
+        '고른 질문은 완료로 처리되어 학생의 선정 횟수에 들어갑니다. 고르지 않은 질문은 대기로 남습니다.';
+      $('finish-all').textContent = finishPicked.size === n ? '모두 해제' : '모두 선택';
+      $('finish-list').innerHTML = finishUnits.map(u => {
+        const m = u.members;
+        return '<div class="pick' + (finishPicked.has(u.key) ? ' on' : '') + '" data-pick="' + esc(u.key) + '">' +
+          '<span class="check">✓</span><div><strong>' + m.map(x => esc(x.name)).join(', ') + '</strong>' +
+          (m.length > 1 ? ' <span class="tag grp">묶음 ' + m.length + '명</span>' : '') +
+          (m.some(x => x.pastSelected === 0) ? ' <span class="tag first">첫 질문</span>' : '') +
+          '<p>' + esc(u.lead.text) + '</p></div></div>';
+      }).join('');
+      const k = finishUnits.filter(u => finishPicked.has(u.key)).reduce((s, u) => s + u.members.length, 0);
+      $('finish-go').textContent = k ? k + '개 완료 처리하고 마감' : '다룬 질문 없이 마감';
+    }
+
+    function closeFinish() { $('finish').hidden = true; }
+
+    $('finish-list').addEventListener('click', e => {
+      const row = e.target.closest('[data-pick]');
+      if (!row) return;
+      const key = row.dataset.pick;
+      finishPicked.has(key) ? finishPicked.delete(key) : finishPicked.add(key);
+      renderFinish();
+    });
+    $('finish-all').addEventListener('click', () => {
+      const all = finishPicked.size === finishUnits.length;
+      finishUnits.forEach(u => (all ? finishPicked.delete(u.key) : finishPicked.add(u.key)));
+      renderFinish();
+    });
+    $('finish-cancel').addEventListener('click', closeFinish);
+    $('finish').addEventListener('click', e => { if (e.target.id === 'finish') closeFinish(); });
+    $('finish-go').addEventListener('click', () => {
+      const ids = [];
+      finishUnits.filter(u => finishPicked.has(u.key)).forEach(u => u.members.forEach(q => {
+        ids.push(q.id);
+        applyLocal(q, STATUS.DONE);
+      }));
+      closeFinish();
+      data.open = false;
+      sendIntake('finishClass', ids);
     });
 
     $('roster-btn').addEventListener('click', () => {
@@ -653,6 +753,7 @@
     document.addEventListener('keydown', e => {
       if (e.key !== 'Escape') return;
       $('overlay').hidden = true;
+      closeFinish();
       if (grouping) setGrouping(false);
     });
 
