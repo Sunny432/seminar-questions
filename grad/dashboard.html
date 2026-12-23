@@ -177,6 +177,14 @@
     .import-body li + li { border-top: 1px solid var(--line); }
     .import-body li label { display: flex; gap: 8px; align-items: center; cursor: pointer; }
     .import-body small { color: var(--muted); }
+
+    /* ---- 새 학기 시작 ---- */
+    .sem-open { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 0 2px 8px; font-size: .82rem; color: var(--muted); }
+    .sem-field { display: block; margin-bottom: 12px; font-weight: 700; }
+    .sem-field small { display: block; font-weight: 400; word-break: keep-all; }
+    .sem-field input { width: 100%; margin-top: 4px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; font: inherit; font-weight: 400; background: var(--card); color: var(--ink); }
+    .sem-url { margin: 8px 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; font-size: .8rem; word-break: break-all; user-select: all; }
+    .import-body ol { margin: 0; padding-left: 20px; line-height: 1.6; word-break: keep-all; }
   </style>
   <!-- 내 컴퓨터에서 열면(localhost/파일) 가짜 서버로 동작하는 데모 모드 -->
   <script>if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname) || location.protocol === 'file:') document.write('<script src="demo-mock.js?v=' + Date.now() + '"><\/script>');</script>
@@ -213,6 +221,7 @@
           <span class="seg" id="countmode"><button data-mode="선정">선정 기준</button><button data-mode="제출">제출 기준</button></span></div>
         <div id="countmode-note"></div>
       </div>
+      <div class="sem-open"><span>학기가 바뀌었나요?</span><button class="group-btn" id="sem-btn">새 학기 시작</button></div>
       <ul class="roster" id="roster-list"></ul>
     </section>
   </main>
@@ -256,9 +265,32 @@
     </div>
   </div>
 
+  <div class="overlay" id="sem" hidden>
+    <div class="finish" role="dialog" aria-labelledby="sem-title">
+      <header>
+        <h2 id="sem-title">새 학기 시작</h2>
+        <p id="sem-desc">지난 학기의 질문, 명단, 수업 주제를 관리용 시트에 보관하고 비웁니다. 대시보드 링크도 새로 바뀝니다. 비운 뒤에는 관리자만 되돌릴 수 있습니다.</p>
+      </header>
+      <div class="import-body">
+        <div id="sem-form">
+          <label class="sem-field">끝난 학기<small>지난 기록을 보관할 이름입니다.</small><input id="sem-term" maxlength="40" autocomplete="off"></label>
+          <label class="sem-field">새 학기의 과목명<small>학생 화면과 대시보드 위쪽에 나옵니다.</small><input id="sem-course" maxlength="60" autocomplete="off"></label>
+          <label class="sem-field">새 학기의 전체 수업 횟수<input id="sem-total" type="number" min="1" max="100" inputmode="numeric"></label>
+          <label class="sem-field">확인을 위해 지금 과목명을 그대로 입력해 주세요<small id="sem-now"></small><input id="sem-confirm" autocomplete="off"></label>
+        </div>
+        <div class="import-msg" id="sem-msg" role="status" hidden></div>
+        <div id="sem-done" hidden></div>
+      </div>
+      <footer>
+        <button class="cancel" id="sem-close">닫기</button>
+        <button class="go" id="sem-go" disabled>새 학기 시작</button>
+      </footer>
+    </div>
+  </div>
+
   <script>
     // Apps Script 페이지로 열면 템플릿이 key를 넣어 주고, GitHub Pages로 열면 주소의 #key=... 에서 읽는다
-    const KEY = (() => {
+    let KEY = (() => { // 새 학기를 시작하면 함께 바뀐다
       const t = document.body.dataset.key || '';
       if (t && t.indexOf('<' + '?') < 0) return t; // '<'+'?' : Apps Script 템플릿 표기와 겹치지 않게 나눠 씀
       return new URLSearchParams(location.hash.slice(1)).get('key') || new URLSearchParams(location.search).get('key') || '';
@@ -305,6 +337,7 @@
     // 시간 초과·네트워크 오류는 서버가 이미 처리했을 수도 있으므로 읽기 요청만 다시 보낸다 (제출이 두 번 들어가지 않게).
     const RETRY_DELAYS = [1000, 2000, 4000, 6000];
     const TIMEOUT_MS = 15000;
+    const SLOW_TIMEOUT_MS = { newSemester: 90000 }; // 시트를 통째로 복사하므로 오래 걸린다
     const OVERLOAD = /너무 많|몰리고|too many|invoked/i;
     // onRetry(n, max): 다시 시도할 때마다 불린다 (화면에 진행 상황 표시용)
     async function callWith(onRetry, fn, ...args) {
@@ -314,7 +347,7 @@
       for (let attempt = 0; ; attempt++) {
         let out = null, netErr = false, timedOut = false;
         const ctrl = new AbortController();
-        const timer = setTimeout(() => { timedOut = true; ctrl.abort(); }, TIMEOUT_MS);
+        const timer = setTimeout(() => { timedOut = true; ctrl.abort(); }, SLOW_TIMEOUT_MS[fn] || TIMEOUT_MS);
         try {
           const res = await fetch(API_URL, { method: 'POST', body: JSON.stringify({ fn, args }), signal: ctrl.signal });
           const text = await res.text();
@@ -937,10 +970,91 @@
     });
     $('size-btn').classList.toggle('on', document.documentElement.classList.contains('large'));
 
+    // ---- 새 학기 시작: 지난 기록은 서버가 관리용 시트에 보관하고, 명단·질문·수업 주제를 비운다 ----
+    let semSaving = false;
+    let semReqId = ''; // 창을 열 때마다 하나. 응답이 늦어 다시 보내도 서버가 한 번만 처리한다
+    const sameText = (a, b) => String(a).replace(/\s/g, '') === String(b).replace(/\s/g, '');
+    function semMsg(text, cls) {
+      $('sem-msg').hidden = !text;
+      $('sem-msg').textContent = text || '';
+      $('sem-msg').className = 'import-msg ' + (cls || '');
+    }
+    // 방금 끝난 학기 이름을 추측해 채워 둔다 (1~2월은 지난해 2학기, 3~8월은 1학기)
+    function lastTerm(today) {
+      const y = Number(today.slice(0, 4)), m = Number(today.slice(5, 7));
+      return m <= 2 ? (y - 1) + '-2' : m <= 8 ? y + '-1' : y + '-2';
+    }
+    function renderSemButton() {
+      const total = Number($('sem-total').value);
+      $('sem-go').disabled = semSaving || !$('sem-term').value.trim() || !$('sem-course').value.trim() ||
+        !(total >= 1 && total <= 100 && Math.floor(total) === total) || !sameText($('sem-confirm').value, data.course);
+      $('sem-go').textContent = semSaving ? '보관하고 비우는 중…' : '새 학기 시작';
+      $('sem-close').disabled = semSaving;
+      document.querySelectorAll('#sem-form input').forEach(i => { i.disabled = semSaving; });
+    }
+    function closeSem() { if (!semSaving) $('sem').hidden = true; }
+    function semDone(r) {
+      $('sem-form').hidden = true;
+      $('sem-go').hidden = true;
+      semMsg("'" + r.term + "' 기록을 보관했습니다. 질문 " + r.questions + '건, 명단 ' + r.roster + '명', 'ok');
+      $('sem-done').innerHTML =
+        '<h3>새 대시보드 링크</h3><p>지금까지 쓰던 링크는 더 이상 열리지 않습니다. 새 링크를 저장해 주세요.' +
+          (r.linkSaved ? " 운영용 시트의 '접속 링크' 탭에서도 볼 수 있습니다." : '') + '</p>' +
+          '<div class="sem-url" id="sem-url">' + esc(r.url) + '</div><button class="group-btn" id="sem-copy">링크 복사</button>' +
+        '<h3>이어서 할 일</h3><ol><li>엑셀로 업데이트에서 새 수강생 명단 넣기</li><li>운영용 시트의 수업일정 탭에 날짜와 주제 적기</li><li>강의 공지에 학생 화면 링크 올리기 (주소는 그대로입니다)</li><li>담당자가 바뀌면 운영용 시트의 공유에서 새 담당자를 추가하고 이전 담당자 빼기</li></ol>';
+      $('sem-done').hidden = false;
+      $('sem-copy').addEventListener('click', async () => {
+        try { await navigator.clipboard.writeText(r.url); $('sem-copy').textContent = '복사했습니다'; }
+        catch (e) { $('sem-copy').textContent = '위 주소를 직접 복사해 주세요'; }
+      });
+    }
+    $('sem-btn').addEventListener('click', () => {
+      if (!data) return;
+      if (data.open) return showError('질문 접수를 마감한 뒤에 새 학기를 시작할 수 있습니다.');
+      showError('');
+      semReqId = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
+      $('sem-term').value = lastTerm(data.today);
+      $('sem-course').value = data.course;
+      $('sem-total').value = data.plan.total;
+      $('sem-confirm').value = '';
+      $('sem-now').textContent = data.course;
+      $('sem-form').hidden = false;
+      $('sem-go').hidden = false;
+      $('sem-done').hidden = true;
+      semMsg('');
+      renderSemButton();
+      $('sem').hidden = false;
+    });
+    $('sem-form').addEventListener('input', renderSemButton);
+    $('sem-close').addEventListener('click', closeSem);
+    $('sem').addEventListener('click', e => { if (e.target.id === 'sem' && $('sem-done').hidden) closeSem(); });
+    $('sem-go').addEventListener('click', async () => {
+      const p = { reqId: semReqId, term: $('sem-term').value.trim(), course: $('sem-course').value.trim(), total: Number($('sem-total').value), confirm: $('sem-confirm').value };
+      semSaving = true;
+      pending++;
+      version++;
+      renderSemButton();
+      semMsg('1분쯤 걸릴 수 있습니다. 창을 닫지 말고 기다려 주세요.');
+      try {
+        const r = await call('newSemester', KEY, p);
+        KEY = r.key;
+        if (location.hash) history.replaceState(null, '', '#key=' + r.key); // 새로고침하거나 즐겨찾기해도 새 링크가 되게
+        semDone(r);
+      } catch (e) {
+        semMsg(errText(e), 'err');
+      } finally {
+        semSaving = false;
+        pending--;
+        renderSemButton();
+        refresh();
+      }
+    });
+
     document.addEventListener('keydown', e => {
       if (e.key !== 'Escape') return;
       closeFinish();
       closeImport();
+      closeSem();
       if (grouping) setGrouping(false);
     });
 
