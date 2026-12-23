@@ -274,7 +274,7 @@
       <div class="import-body">
         <div id="sem-form">
           <label class="sem-field">끝난 학기<small>지난 기록을 보관할 이름입니다.</small><input id="sem-term" maxlength="40" autocomplete="off"></label>
-          <label class="sem-field">새 학기의 과목명<small>학생 화면과 대시보드 위쪽에 나옵니다.</small><input id="sem-course" maxlength="60" autocomplete="off"></label>
+          <label class="sem-field">새 학기의 과목명<small>학생용 페이지와 대시보드 위쪽에 나옵니다.</small><input id="sem-course" maxlength="60" autocomplete="off"></label>
           <label class="sem-field">새 학기의 전체 수업 횟수<input id="sem-total" type="number" min="1" max="100" inputmode="numeric"></label>
           <label class="sem-field">실수로 초기화되지 않도록 지금 과목명을 똑같이 입력해 주세요<small id="sem-now"></small><input id="sem-confirm" autocomplete="off"></label>
         </div>
@@ -1002,7 +1002,7 @@
           (r.linkSaved ? " 새 링크는 운영용 시트의 '접속 링크' 탭에서도 볼 수 있습니다." : ' 새 링크를 복사해 다음 담당자에게 전달해 주세요.') + '</p>' +
           '<div class="sem-url" id="sem-url">' + esc(r.url) + '</div><button class="group-btn" id="sem-copy">링크 복사</button>' +
         '<h3>지금 할 일 (담당자가 바뀔 때)</h3><ol><li>운영용 시트의 공유에 다음 담당자 추가하기</li><li>인계가 끝나면 공유에서 이전 담당자 빼기</li></ol>' +
-        '<h3>다음 담당자가 학기 초에 할 일</h3><ol><li>대시보드의 명단 → 엑셀로 업데이트에서 새 수강생 명단 넣기</li><li>운영용 시트의 수업일정 탭에 날짜와 주제 적기</li><li>강의 공지에 학생 화면 링크 올리기 (주소는 그대로입니다)</li></ol>';
+        '<h3>다음 담당자가 학기 초에 할 일</h3><ol><li>대시보드의 명단 → 엑셀로 업데이트에서 새 수강생 명단 넣기</li><li>운영용 시트의 수업일정 탭에 날짜와 주제 적기</li><li>강의 공지에 학생용 페이지 링크 올리기 (주소는 그대로입니다)</li></ol>';
       $('sem-done').hidden = false;
       $('sem-copy').addEventListener('click', async () => {
         try { await navigator.clipboard.writeText(r.url); $('sem-copy').textContent = '복사했습니다'; }
