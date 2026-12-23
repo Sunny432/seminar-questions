@@ -998,10 +998,11 @@
       $('sem-go').hidden = true;
       semMsg("'" + r.term + "' 기록을 보관했습니다. 질문 " + r.questions + '건, 명단 ' + r.roster + '명', 'ok');
       $('sem-done').innerHTML =
-        '<h3>새 대시보드 링크</h3><p>지금까지 쓰던 링크는 더 이상 열리지 않습니다. 새 링크를 저장해 주세요.' +
-          (r.linkSaved ? " 운영용 시트의 '접속 링크' 탭에서도 볼 수 있습니다." : '') + '</p>' +
+        '<h3>새 대시보드 링크</h3><p>지금까지 쓰던 링크는 더 이상 열리지 않습니다.' +
+          (r.linkSaved ? " 새 링크는 운영용 시트의 '접속 링크' 탭에서도 볼 수 있습니다." : ' 새 링크를 복사해 다음 담당자에게 전달해 주세요.') + '</p>' +
           '<div class="sem-url" id="sem-url">' + esc(r.url) + '</div><button class="group-btn" id="sem-copy">링크 복사</button>' +
-        '<h3>이어서 할 일</h3><ol><li>엑셀로 업데이트에서 새 수강생 명단 넣기</li><li>운영용 시트의 수업일정 탭에 날짜와 주제 적기</li><li>강의 공지에 학생 화면 링크 올리기 (주소는 그대로입니다)</li><li>담당자가 바뀌면 운영용 시트의 공유에서 새 담당자를 추가하고 이전 담당자 빼기</li></ol>';
+        '<h3>지금 할 일 (담당자가 바뀔 때)</h3><ol><li>운영용 시트의 공유에 다음 담당자 추가하기</li><li>인계가 끝나면 공유에서 이전 담당자 빼기</li></ol>' +
+        '<h3>다음 담당자가 학기 초에 할 일</h3><ol><li>대시보드의 명단 → 엑셀로 업데이트에서 새 수강생 명단 넣기</li><li>운영용 시트의 수업일정 탭에 날짜와 주제 적기</li><li>강의 공지에 학생 화면 링크 올리기 (주소는 그대로입니다)</li></ol>';
       $('sem-done').hidden = false;
       $('sem-copy').addEventListener('click', async () => {
         try { await navigator.clipboard.writeText(r.url); $('sem-copy').textContent = '복사했습니다'; }
