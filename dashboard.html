@@ -159,6 +159,21 @@
     .finish footer button { border: 0; border-radius: 10px; padding: 11px 14px; font-weight: 700; }
     .finish footer .cancel { background: #eef0f3; }
     .finish footer .go { flex: 1; background: var(--ink); color: #fff; }
+    .finish footer .go:disabled { opacity: .4; cursor: default; }
+
+    /* ---- 명단 엑셀 업데이트 ---- */
+    .import-body { overflow-y: auto; padding: 12px 16px; font-size: .88rem; }
+    .import-body input[type=file] { width: 100%; padding: 12px; border: 1px dashed var(--faint); border-radius: 10px; font: inherit; }
+    .import-msg { margin-top: 10px; padding: 10px 12px; border-radius: 10px; background: var(--bg); white-space: pre-line; }
+    .import-msg.err { background: var(--err-bg); color: var(--err); }
+    .import-msg.ok { background: var(--ok-bg); color: var(--ok); }
+    .import-body h3 { margin: 14px 0 4px; font-size: .9rem; }
+    .import-body p { margin: 0 0 6px; color: var(--muted); }
+    .import-body ul { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 10px; max-height: 180px; overflow-y: auto; }
+    .import-body li { padding: 7px 10px; }
+    .import-body li + li { border-top: 1px solid var(--line); }
+    .import-body li label { display: flex; gap: 8px; align-items: center; cursor: pointer; }
+    .import-body small { color: var(--muted); }
   </style>
   <!-- 내 컴퓨터에서 열면(localhost/파일) 가짜 서버로 동작하는 데모 모드 -->
   <script>if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname) || location.protocol === 'file:') document.write('<script src="demo-mock.js?v=' + Date.now() + '"><\/script>');</script>
@@ -191,7 +206,7 @@
 
     <section id="questions-view"><div id="list"></div></section>
     <section id="roster-view" hidden>
-      <div class="sec"><h2>수강생별 선정 횟수 <span>적은 순</span></h2></div>
+      <div class="sec"><h2>수강생별 선정 횟수 <span>적은 순</span></h2><button class="group-btn" id="import-btn">엑셀로 업데이트</button></div>
       <ul class="roster" id="roster-list"></ul>
     </section>
   </main>
@@ -222,6 +237,24 @@
       <footer>
         <button class="cancel" id="finish-cancel">취소</button>
         <button class="go" id="finish-go"></button>
+      </footer>
+    </div>
+  </div>
+
+  <div class="overlay" id="import" hidden>
+    <div class="finish" role="dialog" aria-labelledby="import-title">
+      <header>
+        <h2 id="import-title">엑셀로 명단 업데이트</h2>
+        <p>'학번'과 '이름'(또는 '성명') 열이 있는 엑셀을 골라 주세요. 바뀔 내용을 먼저 보여 줍니다. 파일은 이 기기에서만 읽고, 학번과 이름만 저장합니다.</p>
+      </header>
+      <div class="import-body">
+        <input type="file" id="import-file" accept=".xlsx,.xls,.csv" aria-label="수강생 명단 엑셀">
+        <div class="import-msg" id="import-msg" role="status" hidden></div>
+        <div id="import-preview"></div>
+      </div>
+      <footer>
+        <button class="cancel" id="import-close">닫기</button>
+        <button class="go" id="import-go" disabled>명단 업데이트</button>
       </footer>
     </div>
   </div>
@@ -732,6 +765,154 @@
       window.scrollTo(0, 0);
     });
 
+    // ---- 명단 엑셀 업데이트 ----
+    // 수강 변경 때마다 새 엑셀을 넣을 수 있다. 서버(Code.gs 의 applyRoster)는 없는 학생만 추가하고, 체크한 학생만 뺀다.
+    let importStudents = null; // 엑셀에서 읽은 [{ id, name }]
+    let importDiff = null;
+    let importNo = 0;          // 파일을 다시 고르거나 창을 닫으면 증가 → 늦게 온 이전 응답은 버림
+    let importSaving = false;
+
+    // 엑셀을 읽는 도구는 커서, 파일을 처음 고를 때만 불러온다
+    let xlsxLoading = null;
+    function loadXlsx() {
+      return xlsxLoading = xlsxLoading || new Promise((resolve, reject) => {
+        const el = document.createElement('script');
+        el.src = 'https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js';
+        el.integrity = 'sha384-EnyY0/GSHQGSxSgMwaIPzSESbqoOLSexfnSMN2AP+39Ckmn92stwABZynq1JyzdT';
+        el.crossOrigin = 'anonymous';
+        el.onload = resolve;
+        el.onerror = () => { xlsxLoading = null; reject(new Error('엑셀을 읽는 도구를 불러오지 못했습니다. 인터넷 연결을 확인하고 파일을 다시 골라 주세요.')); };
+        document.head.appendChild(el);
+      });
+    }
+
+    // CSV처럼 글자로 된 파일은 한글이 깨지지 않게 직접 글자로 바꿔 읽는다 (UTF-8이 아니면 한국 엑셀의 EUC-KR)
+    function readBook(buf) {
+      const b = new Uint8Array(buf);
+      const isExcel = (b[0] === 0x50 && b[1] === 0x4b) || (b[0] === 0xd0 && b[1] === 0xcf); // .xlsx, .xls
+      if (isExcel) return XLSX.read(buf);
+      let text;
+      try { text = new TextDecoder('utf-8', { fatal: true }).decode(buf); } catch (e) { text = new TextDecoder('euc-kr').decode(buf); }
+      return XLSX.read(text, { type: 'string', raw: true });
+    }
+
+    // 머리글 줄은 위치가 파일마다 다를 수 있어 모든 시트의 앞 30줄에서 찾는다
+    function readStudents(book) {
+      const head = v => String(v).replace(/\s/g, '');
+      const isName = v => /^(이름|성명)$/.test(head(v));
+      for (const sheetName of book.SheetNames) {
+        const rows = XLSX.utils.sheet_to_json(book.Sheets[sheetName], { header: 1, raw: true, defval: '', blankrows: true });
+        const h = rows.slice(0, 30).findIndex(r => r.some(v => head(v) === '학번') && r.some(isName));
+        if (h < 0) continue;
+        const idCol = rows[h].findIndex(v => head(v) === '학번');
+        const nameCol = rows[h].findIndex(isName);
+        const out = [], bad = [], seen = new Set();
+        rows.slice(h + 1).forEach((r, i) => {
+          const digits = String(r[idCol]).replace(/[\s-]/g, '');
+          if (!digits) return; // 표 아래의 설명 줄
+          const name = String(r[nameCol]).replace(/\s*\([\d#*\s-]+\)\s*$/, '').trim(); // 출결학습현황은 '홍길동(202####123)' 형식
+          if (!/^\d{9}$/.test(digits) || !name) return bad.push(h + i + 2);
+          if (seen.has(digits)) return;
+          seen.add(digits);
+          out.push({ id: digits.slice(0, 4) + '-' + digits.slice(4), name });
+        });
+        if (bad.length) throw new Error("엑셀 '" + sheetName + "' 시트의 " + bad.slice(0, 10).join(', ') + '번째 줄에서 학번 9자리와 이름을 읽지 못했습니다. 고친 뒤 다시 골라 주세요.');
+        if (out.length) return out;
+      }
+      throw new Error("'학번'과 '이름' 열이 있는 학생 명단을 찾지 못했습니다.");
+    }
+
+    function importMsg(text, cls) {
+      $('import-msg').hidden = !text;
+      $('import-msg').className = 'import-msg ' + (cls || '');
+      $('import-msg').textContent = text;
+    }
+    const importRemoved = () => [...document.querySelectorAll('#import-preview input:checked')].map(x => x.value);
+
+    function resetImport() {
+      importNo++;
+      importStudents = importDiff = null;
+      importMsg('');
+      $('import-preview').innerHTML = '';
+      renderImportButton();
+    }
+
+    function renderImportButton() {
+      const removed = importRemoved().length;
+      const changes = importDiff ? importDiff.added.length + importDiff.renamed.length + removed : 0;
+      $('import-go').disabled = !changes || importSaving;
+      $('import-go').textContent = importDiff && !changes ? '바꿀 내용 없음' : '명단 업데이트' + (removed ? ' (' + removed + '명 빼기 포함)' : '');
+    }
+
+    function renderImport() {
+      const d = importDiff;
+      const who = x => esc(x.name) + ' <small>' + esc(x.id) + '</small>';
+      const list = (title, items, row, note) => (items.length
+        ? '<h3>' + title + ' ' + items.length + '명</h3>' + (note ? '<p>' + note + '</p>' : '') + '<ul>' + items.map(x => '<li>' + row(x) + '</li>').join('') + '</ul>' : '');
+      importMsg('엑셀 학생 ' + importStudents.length + '명 · 새로 추가 ' + d.added.length + '명 · 그대로 유지 ' + d.kept + '명' +
+        (d.renamed.length ? ' · 이름 변경 ' + d.renamed.length + '명' : ''));
+      $('import-preview').innerHTML = list('새로 추가할 학생', d.added, who) +
+        list('이름을 고칠 학생', d.renamed, x => esc(x.oldName) + ' → ' + who(x)) +
+        list('엑셀에 없는 학생', d.missing, x => '<label><input type="checkbox" value="' + esc(x.id) + '"><span>' + who(x) +
+          ' <small>· 누적 선정 ' + x.count + '회</small></span></label>', '명단에서 뺄 학생만 체크해 주세요. 질문 기록은 남습니다.');
+      renderImportButton();
+    }
+
+    function closeImport() { if (!importSaving) $('import').hidden = true; }
+
+    $('import-btn').addEventListener('click', () => {
+      $('import-file').value = '';
+      resetImport();
+      $('import').hidden = false;
+    });
+    $('import-close').addEventListener('click', closeImport);
+    $('import').addEventListener('click', e => { if (e.target.id === 'import') closeImport(); });
+    $('import-preview').addEventListener('change', renderImportButton);
+    $('import-file').addEventListener('change', async () => {
+      const file = $('import-file').files[0];
+      resetImport();
+      if (!file) return;
+      const no = importNo;
+      importMsg('파일을 읽고 지금 명단과 비교하는 중…');
+      try {
+        await loadXlsx();
+        const students = readStudents(readBook(await file.arrayBuffer()));
+        const diff = await call('previewRoster', KEY, students);
+        if (no !== importNo) return;
+        importStudents = students;
+        importDiff = diff;
+        renderImport();
+      } catch (e) {
+        if (no === importNo) importMsg(errText(e), 'err');
+      }
+    });
+    $('import-go').addEventListener('click', async () => {
+      const removeIds = importRemoved();
+      const d = importDiff;
+      importSaving = true;
+      $('import-file').disabled = true;
+      document.querySelectorAll('#import-preview input').forEach(x => { x.disabled = true; });
+      renderImportButton();
+      importMsg('명단을 업데이트하는 중…');
+      try {
+        const r = await call('applyRoster', KEY, importStudents, removeIds);
+        resetImport();
+        $('import-file').value = '';
+        // 응답이 늦어 다시 보내면 서버가 센 수는 0이 될 수 있어, 미리 보여 준 수를 쓴다
+        importMsg('업데이트했습니다. 추가 ' + d.added.length + '명, 이름 변경 ' + d.renamed.length + '명, 뺀 학생 ' + removeIds.length + '명.\n지금 명단은 모두 ' + r.total + '명입니다.', 'ok');
+        version++; // 업데이트 전에 요청한 대시보드 응답은 버린다
+        inflight = false;
+        refresh();
+      } catch (e) {
+        importMsg('업데이트하지 못했습니다: ' + errText(e), 'err');
+        document.querySelectorAll('#import-preview input').forEach(x => { x.disabled = false; });
+      } finally {
+        importSaving = false;
+        $('import-file').disabled = false;
+        renderImportButton();
+      }
+    });
+
     $('size-btn').addEventListener('click', () => {
       const large = document.documentElement.classList.toggle('large');
       $('size-btn').classList.toggle('on', large);
@@ -754,6 +935,7 @@
       if (e.key !== 'Escape') return;
       $('overlay').hidden = true;
       closeFinish();
+      closeImport();
       if (grouping) setGrouping(false);
     });
 
