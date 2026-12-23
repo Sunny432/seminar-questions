@@ -475,7 +475,7 @@
       const picked = units.filter(u => u.status === STATUS.SELECTED).sort((a, b) => a.ts - b.ts);
       const waiting = units.filter(u => u.status === STATUS.WAITING).sort(bySort);
       let html = '';
-      if (grouping) html += '<div class="ai-note">같은 내용의 질문을 눌러 고른 뒤 아래 <b>묶기</b>를 누르세요. 묶은 질문은 한 번에 선정·완료되고, 묶음의 학생 모두 질문한 것으로 인정됩니다.</div>';
+      if (grouping) html += '<div class="ai-note">같은 내용의 질문을 눌러 고른 뒤 아래 <b>묶기</b>를 누르세요. 묶은 질문은 한 번에 선정·완료됩니다. 선정하면 묶인 학생 모두 선정된 것으로 인정됩니다.</div>';
       if (picked.length) {
         html += '<div class="sec"><h2>호명 순서<span>' + picked.length + '</span></h2></div>' + picked.map((u, i) => card(u, i)).join('');
       }
