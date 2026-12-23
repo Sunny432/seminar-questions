@@ -131,15 +131,9 @@
     .roster .cnt.zero { color: var(--first); }
     .roster .plus { font-size: .75rem; color: var(--star); font-weight: 700; }
 
-    /* ---- QR ---- */
+    /* ---- 창 ---- */
     .overlay { position: fixed; inset: 0; background: rgba(15, 20, 30, .75); display: flex; align-items: center; justify-content: center; z-index: 10; padding: 16px; }
     .overlay[hidden] { display: none; }
-    .qrbox { background: #fff; border-radius: 18px; padding: 22px; text-align: center; max-width: 92vw; }
-    .qrbox h2 { margin: 0 0 4px; font-size: 1.5rem; }
-    .qrbox p { margin: 0 0 14px; color: var(--muted); font-size: .9rem; }
-    #qr { display: inline-block; }
-    #qr img, #qr canvas { width: min(60vh, 78vw) !important; height: auto !important; }
-    .qrurl { font-size: .75rem; color: var(--faint); word-break: break-all; margin-top: 10px; }
 
     /* ---- 마감 전 확인: 대기로 남은 질문 중 수업에서 다룬 것을 골라 완료 처리 ---- */
     .finish { background: var(--card); border-radius: 16px; width: min(560px, 100%); max-height: 88vh; display: flex; flex-direction: column; overflow: hidden; }
@@ -186,7 +180,6 @@
   </style>
   <!-- 내 컴퓨터에서 열면(localhost/파일) 가짜 서버로 동작하는 데모 모드 -->
   <script>if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname) || location.protocol === 'file:') document.write('<script src="demo-mock.js?v=' + Date.now() + '"><\/script>');</script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
 </head>
 <body data-key="<?= key ?>">
   <main class="wrap">
@@ -198,7 +191,6 @@
         </div>
         <button class="icon-btn" id="roster-btn" title="수강생별 질문 횟수">명단</button>
         <button class="icon-btn" id="size-btn" title="글자 크기">글자 크기</button>
-        <button class="icon-btn" id="qr-btn" title="학생용 QR 띄우기">QR</button>
       </div>
       <button class="intake closed" id="open-btn" disabled>…</button>
     </header>
@@ -229,15 +221,6 @@
     <span id="group-count"></span>
     <button class="cancel" id="group-cancel">취소</button>
     <button class="go" id="group-go">묶기</button>
-  </div>
-
-  <div class="overlay" id="overlay" hidden>
-    <div class="qrbox">
-      <h2 id="qr-title">질문 제출</h2>
-      <p>휴대폰으로 찍고 학번·이름 확인 후 질문을 남겨 주세요</p>
-      <div id="qr"></div>
-      <div class="qrurl" id="qr-url"></div>
-    </div>
   </div>
 
   <div class="overlay" id="finish" hidden>
@@ -954,21 +937,8 @@
     });
     $('size-btn').classList.toggle('on', document.documentElement.classList.contains('large'));
 
-    $('qr-btn').addEventListener('click', () => {
-      if (!data) return;
-      // GitHub Pages에서 열었으면 같은 사이트의 학생 페이지, 아니면 서버가 알려준 학생 주소
-      const url = location.hostname.endsWith('github.io') ? new URL('./', location.href).href : data.studentUrl;
-      $('qr').innerHTML = '';
-      if (window.QRCode) new QRCode($('qr'), { text: url, width: 512, height: 512, correctLevel: QRCode.CorrectLevel.M });
-      else $('qr').textContent = 'QR 라이브러리를 불러오지 못했습니다. 아래 주소를 안내해 주세요.';
-      $('qr-title').textContent = data.course + ' 질문 제출'; // 과목마다 QR이 다르므로 어느 과목인지 함께 보여 준다
-      $('qr-url').textContent = url;
-      $('overlay').hidden = false;
-    });
-    $('overlay').addEventListener('click', () => { $('overlay').hidden = true; });
     document.addEventListener('keydown', e => {
       if (e.key !== 'Escape') return;
-      $('overlay').hidden = true;
       closeFinish();
       closeImport();
       if (grouping) setGrouping(false);
