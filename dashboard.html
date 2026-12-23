@@ -233,7 +233,7 @@
 
   <div class="overlay" id="overlay" hidden>
     <div class="qrbox">
-      <h2>질문 제출</h2>
+      <h2 id="qr-title">질문 제출</h2>
       <p>휴대폰으로 찍고 학번·이름 확인 후 질문을 남겨 주세요</p>
       <div id="qr"></div>
       <div class="qrurl" id="qr-url"></div>
@@ -291,6 +291,9 @@
     const CIRCLED = '①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳';
     const $ = id => document.getElementById(id);
 
+    // 과목마다 화면 주소는 달라도 저장 공간은 같으므로 이름에 과목을 붙인다 (deploy.ps1 이 과목별 값으로 바꿔 넣는다)
+    const COURSE_ID = '';
+    const PREF = 'dash-' + (COURSE_ID && COURSE_ID + '-');
     let data = null;
     let view = 'active';      // FILTERS 의 key 또는 'roster'
     // 기본 정렬: 선정 적은 학생 먼저 → 같으면 AI 점수 높은 순 (예전 기본값 'ai'가 저장된 기기도 새 기본으로 시작하도록 키 이름 변경)
@@ -306,8 +309,8 @@
     // 이 기기에만 기억하는 화면 설정 (정렬, 글자 크기)
     function pref(name, value) {
       try {
-        if (value === undefined) return localStorage.getItem('dash-' + name);
-        localStorage.setItem('dash-' + name, value);
+        if (value === undefined) return localStorage.getItem(PREF + name);
+        localStorage.setItem(PREF + name, value);
       } catch (e) { return null; }
     }
     if (pref('large') === '1') document.documentElement.classList.add('large');
@@ -363,6 +366,7 @@
     function render() {
       if (!data) return;
       $('course').textContent = data.course;
+      document.title = data.course + ' 대시보드'; // 두 과목을 함께 열어도 탭에서 구분되게
       $('date').textContent = data.today;
       renderIntake();
       renderPlan();
@@ -957,6 +961,7 @@
       $('qr').innerHTML = '';
       if (window.QRCode) new QRCode($('qr'), { text: url, width: 512, height: 512, correctLevel: QRCode.CorrectLevel.M });
       else $('qr').textContent = 'QR 라이브러리를 불러오지 못했습니다. 아래 주소를 안내해 주세요.';
+      $('qr-title').textContent = data.course + ' 질문 제출'; // 과목마다 QR이 다르므로 어느 과목인지 함께 보여 준다
       $('qr-url').textContent = url;
       $('overlay').hidden = false;
     });
